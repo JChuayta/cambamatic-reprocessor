@@ -13,7 +13,21 @@ interface DqlResponse {
   state?: string;
   requestToken?: string;
   result?: { records?: Record<string, unknown>[] };
-  error?: { message?: string };
+  error?: { code?: number; message?: string; details?: Record<string, unknown> };
+}
+
+// Tipo de token y 2 primeros caracteres de su ID (el resto ofuscado): permite distinguir qué token usa el servidor.
+const [TOKEN_TYPE = "", TOKEN_PUBLIC_ID = ""] = DYNATRACE_TOKEN.split(".");
+const TOKEN_ID = `${TOKEN_TYPE}.${TOKEN_PUBLIC_ID.slice(0, 2)}******`;
+
+function logDynatraceError(url: string, res: Response, body: string) {
+  console.error("[dynatrace] Error en la consulta", {
+    status: `${res.status} ${res.statusText}`,
+    endpoint: url.split("?")[0],
+    tokenId: TOKEN_ID,
+    wwwAuthenticate: res.headers.get("www-authenticate"),
+    body,
+  });
 }
 
 async function dynatraceFetch(url: string, init?: RequestInit): Promise<{ status: number; data: DqlResponse }> {
@@ -31,6 +45,7 @@ async function dynatraceFetch(url: string, init?: RequestInit): Promise<{ status
   } catch {
     data = { error: { message: text } };
   }
+  if (!res.ok || data.state === "FAILED") logDynatraceError(url, res, text);
   return { status: res.status, data };
 }
 
@@ -73,8 +88,12 @@ export async function POST(req: NextRequest) {
     const { status, data } = await runQuery(buildSignatureSentQuery(guids));
 
     if (status >= 400 || data.state === "FAILED") {
+      const message = data.error?.message ?? "La consulta falló.";
+      const details = data.error?.details;
       return Response.json(
-        { error: data.error?.message ?? `Dynatrace respondió ${status}.` },
+        {
+          error: `Dynatrace respondió ${status}: ${message}${details ? ` — ${JSON.stringify(details)}` : ""}`,
+        },
         { status: status >= 400 ? status : 502 }
       );
     }
@@ -84,6 +103,7 @@ export async function POST(req: NextRequest) {
 
     return Response.json({ records: data.result?.records ?? [] });
   } catch (error) {
+    console.error("[dynatrace] No se pudo comunicar", { url: QUERY_BASE, error });
     return Response.json(
       {
         error: "No se pudo comunicar con Dynatrace.",
