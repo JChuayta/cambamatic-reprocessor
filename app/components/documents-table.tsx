@@ -6,7 +6,7 @@ import type { SigningDocument, ReprocessJob } from "../types/signing-request";
 import { saveJob, getJob } from "../lib/reprocess-jobs";
 import { useSigningRequests } from "../context/signing-requests";
 import { DOCUMENT_NAMES, PARTICIPANT_LABELS, API_BASE } from "../lib/constants";
-import { isMissingInterview } from "../lib/signatories";
+import { isDuplicateCosigner, isMissingInterview } from "../lib/signatories";
 import { SpinnerIcon, CheckIcon, XIcon } from "./icons";
 
 type CellJobs = Record<string, string>; // `${documentId}::${signingRepresentative}` → jobId
@@ -127,15 +127,24 @@ export function DocumentsTable({ docs, directoryId }: { docs: SigningDocument[];
           </tr>
         </thead>
         <tbody>
-          {docs.map((doc, i) => (
-            <tr key={doc.DocumentId} className={i % 2 === 0 ? "bg-white" : "bg-gray-50"}>
+          {docs.map((doc, i) => {
+            const duplicated = doc.SingSetting.Signatories.some((s) => isDuplicateCosigner(s, doc.SingSetting.Signatories));
+            return (
+            <tr key={doc.DocumentId} className={duplicated ? "bg-red-100" : i % 2 === 0 ? "bg-white" : "bg-gray-50"}>
               <td className="py-2 px-3 border border-gray-200 font-medium text-gray-800">
                 {DOCUMENT_NAMES[doc.DocumentType] || doc.TopicName || `Tipo ${doc.DocumentType}`}
+                {duplicated && (
+                  <span className="ml-2 inline-block rounded-full bg-red-600 px-2 py-0.5 text-xs font-medium text-white">
+                    Mismo InterviewId
+                  </span>
+                )}
               </td>
               {sortedTypes.map((type) => {
                 const sig = doc.SingSetting.Signatories.find((s) => s.SigningRepresentative === type);
                 const hasSignatory = !!sig;
                 const noInterview = !!sig && isMissingInterview(sig);
+                const sameAsTitular = !!sig && isDuplicateCosigner(sig, doc.SingSetting.Signatories);
+                const blocked = !hasSignatory || noInterview || sameAsTitular;
                 const jobId = cellJobs[cellKey(doc.DocumentId, type)];
                 const j = jobId ? jobStates[jobId] : undefined;
 
@@ -144,7 +153,7 @@ export function DocumentsTable({ docs, directoryId }: { docs: SigningDocument[];
                 const isError = !!j && (j.manualResult === "failed" || (j.status === "error" && !j.manualResult));
 
                 let btnClass = "bg-blue-600 hover:bg-blue-700"; // idle default
-                if (!hasSignatory || noInterview) btnClass = "bg-gray-300 cursor-not-allowed";
+                if (blocked) btnClass = "bg-gray-300 cursor-not-allowed";
                 else if (isLoading) btnClass = "bg-yellow-400 cursor-not-allowed";
                 else if (isSuccess) btnClass = "bg-green-500 hover:bg-green-600";
                 else if (isError) btnClass = "bg-red-500 hover:bg-red-600";
@@ -156,7 +165,7 @@ export function DocumentsTable({ docs, directoryId }: { docs: SigningDocument[];
                   >
                     <button
                       type="button"
-                      disabled={!hasSignatory || noInterview || isLoading}
+                      disabled={blocked || isLoading}
                       onClick={() => sig && reprocessCell(doc, sig)}
                       onContextMenu={(e) => {
                         if (!jobId) return;
@@ -166,6 +175,8 @@ export function DocumentsTable({ docs, directoryId }: { docs: SigningDocument[];
                       title={
                         !hasSignatory
                           ? "Sin firmante"
+                          : sameAsTitular
+                          ? "Mismo InterviewId que el titular: firmaría otra vez como titular"
                           : noInterview
                           ? "Sin InterviewId: no se puede reprocesar"
                           : jobId
@@ -188,7 +199,8 @@ export function DocumentsTable({ docs, directoryId }: { docs: SigningDocument[];
                 );
               })}
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>

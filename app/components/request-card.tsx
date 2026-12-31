@@ -4,7 +4,12 @@ import { useState } from "react";
 import { useSigningRequests } from "../context/signing-requests";
 import type { SigningRequest } from "../types/signing-request";
 import { parseJson } from "../lib/parse-json";
-import { hasPhantomCosigner, isMissingInterview } from "../lib/signatories";
+import { CHANNEL_NAMES, FLOW_NAMES } from "../lib/constants";
+import {
+  hasDuplicateCosigner,
+  hasPhantomCosigner,
+  isMissingInterview,
+} from "../lib/signatories";
 import { CopyButton } from "./copy-button";
 import { DocumentsTable } from "./documents-table";
 import { CheckIcon, ChevronDownIcon, PenIcon, RefreshIcon, SpinnerIcon, XIcon } from "./icons";
@@ -50,6 +55,7 @@ export function RequestCard({
 }) {
   const { expandedMap, setExpanded: setGlobalExpanded, removeCosigner, updateRequest } = useSigningRequests();
   const phantomCosigner = hasPhantomCosigner(request);
+  const duplicateCosigner = hasDuplicateCosigner(request);
   const expanded = expandedMap[request.DocumentDirectoryId] ?? false;
   const setExpanded = (val: boolean) => setGlobalExpanded(request.DocumentDirectoryId, val);
   const displayIndex = request.searchIndex ?? (index + 1);
@@ -140,30 +146,47 @@ export function RequestCard({
     }
   }
 
-  const titularId = ownerSignatories[2]?.ClientGuid ?? "—";
+  // La póliza del codeudor también lo trae con rol 2: el titular es el dueño del directorio de la solicitud.
+  const titular =
+    allSignatories.find((s) => s.SigningRepresentative === 2 && s.ClientDirectoryId === request.DocumentDirectoryId) ??
+    ownerSignatories[2];
+  const titularId = titular?.ClientGuid ?? "—";
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-4 bg-gray-50 border-b border-gray-200">
-        <button type="button" onClick={() => setExpanded(!expanded)} className="flex items-center gap-4 flex-1 text-left">
+    <div className={`rounded-xl border ${duplicateCosigner ? "border-red-400" : "border-gray-200"} bg-white shadow-sm overflow-hidden`}>
+      <div className={`flex items-center justify-between px-5 py-4 border-b ${duplicateCosigner ? "bg-red-50 border-red-200" : "bg-gray-50 border-gray-200"}`}>
+        <div onClick={() => setExpanded(!expanded)} className="flex items-center gap-4 flex-1 cursor-pointer">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white text-sm font-bold">
             {displayIndex}
           </span>
           <div>
             <p className="font-mono text-xs text-gray-500 mb-0.5">Dir: {request.DocumentDirectoryId}</p>
+            <div className="flex items-center gap-1.5 mb-0.5">
+              <span className="font-mono text-xs text-gray-500">ClientGuid: {titularId}</span>
+              {titular && (
+                <span className="flex" onClick={(e) => e.stopPropagation()}>
+                  <CopyButton text={titularId} />
+                </span>
+              )}
+            </div>
             <p className="text-sm font-semibold text-gray-800">
-              Canal {request.Channel} — Flujo {request.FlowType}
+              Canal {CHANNEL_NAMES[request.Channel] ?? "?"} ({request.Channel}) — Flujo {FLOW_NAMES[request.FlowType] ?? "?"} ({request.FlowType})
               <span className="ml-3 text-xs font-normal text-gray-500">
                 {request.Documents.length} {request.Documents.length === 1 ? "documento" : "documentos"}
               </span>
             </p>
+            {duplicateCosigner && (
+              <p className="mt-1 inline-block rounded-full bg-red-600 px-2 py-0.5 text-xs font-medium text-white">
+                Titular y codeudor con el mismo InterviewId
+              </p>
+            )}
             {phantomCosigner && (
               <p className="mt-1 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
                 Codeudor sin InterviewId (posible falso codeudor)
               </p>
             )}
           </div>
-        </button>
+        </div>
 
         <div className="flex items-center gap-2 ml-4">
           {([2, 3] as const).map((rep) => {
